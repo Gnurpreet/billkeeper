@@ -5,7 +5,8 @@ export type CurrencyRate = { currency: string; rate_micros: number; fetched_at: 
 export type CurrencyCache = { rates: CurrencyRate[]; last_error: string | null; stale: boolean };
 export type Receipt = { id: string; vendor: string; date: string; category: string; currency: string; amount_minor: number; rate_micros: number; inr_minor: number; summary: string; document_id: string | null; report_id: string | null; document_mime?: string | null };
 export type Report = { id: string; name: string; closed_at: string; total_inr_minor: number; count: number };
-export type Snapshot = { user: { email: string }; receipts: Receipt[]; reports: Report[]; scanning: boolean; recovery: boolean; storage: string; currencyCache: CurrencyCache };
+export type InboxDocument = { id: string; name: string; mime: string };
+export type Snapshot = { user: { email: string }; receipts: Receipt[]; reports: Report[]; scanning: boolean; recovery: boolean; storage: string; currencyCache: CurrencyCache; emailInbox: { address?: string; documents: InboxDocument[] } };
 export function decimal(value: unknown, places: number, label: string) {
   if (typeof value !== 'string' || !new RegExp(`^\\d{1,10}${places ? `(?:\\.\\d{1,${places}})?` : ''}$`).test(value)) throw new Error(`Enter a valid ${label} with up to ${places} decimal places.`);
   const [whole, fraction = ''] = value.split('.');

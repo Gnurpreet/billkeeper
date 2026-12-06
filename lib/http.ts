@@ -6,7 +6,7 @@ export function sameOrigin(request: NextRequest) {
   if (!origin) return true;
   try { return new URL(origin).host === request.headers.get('host'); } catch { return false; }
 }
-export async function readBody(request: NextRequest, limit: number) {
+export async function readBody(request: Pick<Request, 'body'>, limit: number) {
   const reader = request.body?.getReader();
   if (!reader) throw new Error('Empty request.');
   const chunks: Uint8Array[] = []; let length = 0;

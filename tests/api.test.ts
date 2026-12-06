@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const root = mkdtempSync(join(tmpdir(), 'billkeeper-api-'));
@@ -19,6 +19,8 @@ const { workUnitAsyncStorage } = require('next/dist/server/app-render/work-unit-
 const { createRequestStoreForAPI } = require('next/dist/server/async-storage/request-store.js');
 const action = await import('../app/api/action/route');
 const scan = await import('../app/api/scan/route');
+const resend = await import('../app/api/webhooks/resend/route');
+const { pollReceivedEmails } = await import('../lib/email-import');
 const documents = await import('../app/api/documents/[id]/route');
 const reports = await import('../app/api/reports/[id]/route');
 const { default: db } = await import('../lib/db');
@@ -40,6 +42,73 @@ class Client {
   async signup() { const email = `${randomUUID()}@example.com`; const response = await this.post({ action: 'signup',email,password:'long-test-password' }); assert.equal(response.status,200,await response.text()); return email; }
 }
 const record = () => ({ action:'saveReceipt', id:randomUUID(), vendor:'Test shop', date:'2026-11-12', category:'meals', currency:'INR', amount:'100.25', summary:'Lunch' });
+
+test('signed email delivery and polling recover missed messages without duplicating receipts', async t => {
+  const owner = new Client(), other = new Client();
+  const email = await owner.signup(); await other.signup();
+  const address = 'bills@example.resend.app', key = randomBytes(32);
+  process.env.RESEND_INBOUND_ADDRESS = address;
+  process.env.RESEND_INBOUND_OWNER = email;
+  process.env.RESEND_WEBHOOK_SECRET = `whsec_${key.toString('base64')}`;
+  process.env.RESEND_INBOUND_API_KEY = 'receiving-key';
+  t.after(() => {
+    for (const name of ['RESEND_INBOUND_ADDRESS', 'RESEND_INBOUND_OWNER', 'RESEND_WEBHOOK_SECRET', 'RESEND_INBOUND_API_KEY']) delete process.env[name];
+  });
+
+  const delivered = randomUUID(), missed = randomUUID(), forwardedAgain = randomUUID();
+  const received = (id: string) => ({ id, from: `Bill owner <${email}>`, to: [address] });
+  function webhook(id: string, valid = true, from = received(id).from) {
+    const body = JSON.stringify({ type: 'email.received', data: { email_id: id, from, to: [address] } });
+    const timestamp = Math.floor(Date.now() / 1000).toString(), deliveryId = randomUUID();
+    const signature = createHmac('sha256', key).update(`${deliveryId}.${timestamp}.${body}`).digest('base64');
+    return resend.POST(new NextRequest('https://billkeeper.example/api/webhooks/resend', {
+      method: 'POST', body, headers: { 'svix-id': deliveryId, 'svix-timestamp': timestamp, 'svix-signature': `v1,${valid ? signature : 'invalid'}` },
+    }));
+  }
+  const downloads: string[] = [];
+  let unavailable = true;
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'cdn.resend.app') {
+      downloads.push(url.pathname);
+      if (url.pathname === '/missed.pdf' && unavailable) return new Response(null, { status: 503 });
+      return new Response(`%PDF-1.4 ${url.pathname}`);
+    }
+    assert.equal(url.hostname, 'api.resend.com');
+    if (url.pathname === '/emails/receiving') {
+      assert.equal(url.searchParams.get('to'), address);
+      return url.searchParams.has('after')
+        ? Response.json({ data: [received(missed), received(forwardedAgain)], has_more: false })
+        : Response.json({ data: [received(delivered)], has_more: true });
+    }
+    const name = url.pathname.includes(missed) ? 'missed.pdf' : 'first.pdf';
+    return Response.json({ data: [{ filename: name, content_type: 'application/pdf', size: 20, download_url: `https://cdn.resend.app/${name}` }] });
+  });
+
+  assert.equal((await webhook(delivered, false)).status, 401);
+  assert.equal((await webhook(delivered, true, 'other@example.com')).status, 200);
+  assert.deepEqual(downloads, []);
+  const [delivery] = await Promise.all([webhook(delivered), pollReceivedEmails()]);
+  assert.equal(delivery.status, 200);
+  unavailable = false;
+  await pollReceivedEmails();
+  const afterRecovery = downloads.length;
+  assert.equal((await webhook(delivered)).status, 200);
+  await pollReceivedEmails();
+  assert.equal(downloads.length, afterRecovery);
+
+  const inbox = (await (await owner.call()).json()).emailInbox;
+  assert.equal(inbox.address, address);
+  assert.deepEqual(inbox.documents.map((doc: { name: string }) => doc.name).sort(), ['first.pdf', 'missed.pdf']);
+  assert.deepEqual((await (await other.call()).json()).emailInbox, { documents: [] });
+  const document = inbox.documents[0];
+  const form = new FormData(); form.set('document_id', document.id);
+  assert.equal((await other.call('/api/scan', form)).status, 404);
+  assert.equal((await (await owner.call('/api/scan', form)).json()).document_id, document.id);
+  assert.equal((await owner.post({ ...record(), document_id: document.id })).status, 200);
+  assert.equal((await owner.post({ ...record(), document_id: document.id })).status, 409);
+  assert.equal((await (await owner.call()).json()).emailInbox.documents.length, 1);
+});
 
 test('real handlers enforce sessions, ownership, validation, immutable reports and safe retries', async () => {
   const a = new Client(), b = new Client();
@@ -175,7 +244,7 @@ test('backup restores database and exact original document bytes', async () => {
   try {
     assert.equal(restored.pragma('integrity_check',{simple:true}),'ok');
     assert.ok((restored.prepare('SELECT COUNT(*) AS n FROM users').get() as {n:number}).n >= 2);
-    const doc = restored.prepare('SELECT storage_key FROM documents LIMIT 1').get() as {storage_key:string};
+    const doc = restored.prepare('SELECT storage_key FROM documents WHERE name=?').get('receipt.pdf') as {storage_key:string};
     assert.equal(readFileSync(join(destination,'documents',doc.storage_key)).toString(),'%PDF-1.4\n%%EOF');
   } finally { restored.close(); }
 });

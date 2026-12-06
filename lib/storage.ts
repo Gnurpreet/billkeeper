@@ -1,5 +1,5 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { mkdir, writeFile, readFile, unlink } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 export const documentRoot = resolve(process.env.DOCUMENTS_PATH || './data/documents');
 export function objectClient() {
@@ -27,8 +27,14 @@ export async function readDocument(storage: string, key: string) {
   if (!/^[a-f0-9-]{36}$/.test(key)) throw new Error('Invalid document key.');
   return readFile(join(documentRoot, key));
 }
+export async function removeDuplicateDocument(stored: Awaited<ReturnType<typeof saveDocument>>) {
+  if (stored.storage === 's3') await objectClient().send(new DeleteObjectCommand({ Bucket: process.env.HETZNER_OS_BUCKET, Key: stored.key }));
+  else await unlink(join(documentRoot, stored.key));
+}
+export const maxDocumentBytes = 10 * 1024 * 1024;
+export const documentTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 export function validateFile(buffer: Buffer, mime: string) {
-  if (!buffer.length || buffer.length > 10 * 1024 * 1024) throw new Error('Choose a non-empty document up to 10 MB.');
+  if (!buffer.length || buffer.length > maxDocumentBytes) throw new Error('Choose a non-empty document up to 10 MB.');
   const valid = mime === 'image/jpeg' && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
     || mime === 'image/png' && buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
     || mime === 'image/webp' && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'

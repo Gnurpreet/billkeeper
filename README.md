@@ -85,6 +85,12 @@ Do not reuse the prototype's publicly accessible object URLs as the new storage 
 
 Set `RESEND_API_KEY`, a verified `EMAIL_FROM` sender, and `APP_URL`. Password recovery emails a one-use link that expires in 30 minutes. Resetting a password invalidates all existing sessions. The API returns the same recovery confirmation for existing and unknown accounts. Without email settings, recovery is explicitly unavailable. Recovery delivery must be checked with your actual email account.
 
+### Forward bills by email
+
+Set `RESEND_INBOUND_ADDRESS` to the Resend receiving address and `RESEND_INBOUND_OWNER` to the Billkeeper account that will manually forward bills. In Resend, create an `email.received` webhook at `<APP_URL>/api/webhooks/resend` and add its signing secret as `RESEND_WEBHOOK_SECRET`. Use a Full access Resend key for receiving. Set `RESEND_INBOUND_API_KEY` if the existing `RESEND_API_KEY` is restricted to sending. Restart Billkeeper after editing the server environment.
+
+Forward from the configured owner address with a PDF, JPEG, PNG, or WebP attachment up to 10 MB. In **Scan → Emailed bills**, refresh the list, queue the attachment, then verify and save it. Inline mail graphics, message text, and links are skipped. Billkeeper also polls the Resend receiving address at startup and every five minutes to recover missed deliveries while Resend retains the messages. It deduplicates by Resend email ID and by attachment contents within the account.
+
 ## Backups and restore
 
 ```bash

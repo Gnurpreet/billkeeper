@@ -1,11 +1,12 @@
 'use client';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, Upload, Plus, ReceiptText, Archive, Settings, LogOut, ArrowRight, ArrowLeft, Check, Download, Trash2, Pencil, FileText, X, WifiOff, RefreshCw, FolderOpen, ShieldCheck, LoaderCircle, Smartphone } from 'lucide-react';
-import { amountText, categories, currencies, foreignCurrencies, money, type Receipt, type Report, type Snapshot } from '@/lib/receipts';
+import { amountText, categories, currencies, foreignCurrencies, money, type InboxDocument, type Receipt, type Report, type Snapshot } from '@/lib/receipts';
 
 type Tab = 'scan' | 'draft' | 'reports' | 'settings';
 type Editor = { id: string; vendor: string; date: string; amount: string; currency: string; category: string; summary: string; document_id: string | null; mime: string; editing: boolean };
-type QueueItem = { id: string; file: File } & (
+type QueueSource = { file: File; document?: never } | { file?: never; document: InboxDocument };
+type QueueItem = { id: string } & QueueSource & (
   | { status: 'queued' | 'scanning' }
   | { status: 'ready'; editor: Editor; warning?: string }
   | { status: 'failed'; error: string }
@@ -72,9 +73,10 @@ export default function App() {
     update({ ...item, status: 'scanning' });
     void (async () => {
       try {
-        if (item.file.size > 10 * 1024 * 1024) throw new Error('Choose a document up to 10 MB.');
+        if (item.file && item.file.size > 10 * 1024 * 1024) throw new Error('Choose a document up to 10 MB.');
         const form = new FormData();
-        form.set('file', item.file);
+        if (item.file) form.set('file', item.file);
+        else form.set('document_id', item.document.id);
         const response = await fetch('/api/scan', { method: 'POST', body: form, signal: request.signal });
         const result = await response.json();
         if (request.signal.aborted) return;
@@ -83,7 +85,7 @@ export default function App() {
         update({
           ...item,
           status: 'ready',
-          editor: { ...blank(), ...result.fields, id: item.id, document_id: result.document_id, mime: item.file.type },
+          editor: { ...blank(), ...result.fields, id: item.id, document_id: result.document_id, mime: item.file ? item.file.type : item.document.mime },
           warning: result.warning,
         });
       } catch (cause) {
@@ -136,7 +138,7 @@ export default function App() {
   }
   function removeFromQueue(id: string) { setQueue(current => current.filter(item => item.id !== id)); }
   function retryScan(item: QueueItem) {
-    setQueue(current => current.map(row => row.id === item.id ? { id: item.id, file: item.file, status: 'queued' } : row));
+    setQueue(current => current.map(row => row.id === item.id ? { ...item, status: 'queued' } : row));
   }
   function exitReview() {
     if (editor) setQueue(current => current.map(item => item.id === editor.id && item.status === 'ready' ? { ...item, editor } : item));
@@ -183,7 +185,7 @@ export default function App() {
       {tab === 'scan' && <><div className="page-heading"><div><span className="eyebrow">LESS PAPER. MORE ORDER.</span><h1 id="scan-heading" tabIndex={-1}>{editor ? editor.editing ? 'A little correction.' : 'Check the details.' : 'Keep the receipt.'}</h1><p>{editor ? 'A quick check now makes reporting easier later.' : 'Snap it, check it, and get on with your day.'}</p></div></div>
       {editor ? <section className={`review-layout${!editor.document_id ? ' manual-review' : ''}`}>
         <div className="document-panel">
-          <div className="section-caption"><FileText size={17}/>{reviewing?.file.name || (editor.document_id ? 'Original receipt' : 'Manual entry')}</div>
+          <div className="section-caption"><FileText size={17}/>{reviewing?.file?.name || reviewing?.document?.name || (editor.document_id ? 'Original receipt' : 'Manual entry')}</div>
           {editor.document_id ? editor.mime.startsWith('image/') ?
             <img className="document-preview" src={`/api/documents/${editor.document_id}`} alt="Receipt to verify"/> :
             <div className="document-placeholder"><FileText size={60}/><a className="button secondary" href={`/api/documents/${editor.document_id}`} target="_blank" rel="noreferrer">Open document<ArrowRight size={16}/></a></div> :
@@ -195,6 +197,17 @@ export default function App() {
         {reviewing?.status === 'ready' && reviewing.warning && data.scanning && <button className="text-button" type="button" disabled={!online} onClick={() => { retryScan(reviewing); setEditor(null); setError(''); }}>Retry AI scan</button>}
         </fieldset></form></section>
       : <><section className={`capture-layout${queue.length ? ' capture-compact' : ''}`}><div className="capture-card"><span className="step-label">01 / CAPTURE</span><div className="receipt-illustration" aria-hidden="true"><span>THE LITTLE THINGS</span><ReceiptText size={64} strokeWidth={1.1}/><i/><i/><b>WORTH KEEPING.</b></div><h2>Paper to pixels.</h2><p>Keep taking photos while your receipts are scanned.</p><button className="button primary" disabled={!online || busy} onClick={() => camera.current?.click()}><Camera size={19}/>Take a photo<ArrowRight size={18}/></button></div><div className={`upload-card paper${dragging && online && !busy ? ' dragging' : ''}`} onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = online && !busy ? 'copy' : 'none'; if (event.dataTransfer.types.includes('Files')) setDragging(true); }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => { event.preventDefault(); setDragging(false); if (online && !busy) choose(event.dataTransfer.files); }}><span className="step-label">OR / UPLOAD</span><Upload size={36} strokeWidth={1.4}/><h2>Already digital?</h2><p>Drop receipts or PDF invoices here, or choose files from your device.</p><button className="button secondary" disabled={!online || busy} onClick={() => upload.current?.click()}><FolderOpen size={18}/>Choose files</button><small>JPEG, PNG, WebP or PDF · up to 10 MB each</small></div></section>
+      {(data.emailInbox.address || data.emailInbox.documents.length > 0) && <section className="scan-queue paper" aria-labelledby="email-heading">
+        <div className="queue-heading">
+          <div><h2 id="email-heading">Emailed bills</h2>{data.emailInbox.address && <p>Forward bills with attachments to <strong>{data.emailInbox.address}</strong>.</p>}</div>
+          <button className="button secondary" disabled={busy || !online} onClick={() => void run(load)}><RefreshCw size={16}/>Refresh list</button>
+        </div>
+        <ul>{data.emailInbox.documents.filter(document => !queue.some(item => item.document?.id === document.id)).map(document => <li key={document.id} className="queue-row">
+          <span className="queue-icon" aria-hidden="true"><FileText size={18}/></span><div className="queue-details"><strong>{document.name}</strong></div>
+          <button className="button secondary queue-action" disabled={busy || !online} onClick={() => setQueue(current => [...current, { id: crypto.randomUUID(), document, status: 'queued' }])}>Queue for review</button>
+          <button className="icon-button" disabled={busy || !online} aria-label={`Dismiss ${document.name}`} onClick={() => void run(async () => { await action({ action: 'dismissEmailDocument', id: document.id }); })}><X size={17}/></button>
+        </li>)}</ul>
+      </section>}
       {queue.length > 0 && <section className="scan-queue paper" aria-labelledby="queue-heading">
         <div className="queue-heading">
           <h2 id="queue-heading">Scan queue</h2>
@@ -202,14 +215,15 @@ export default function App() {
         </div>
         <ul>{queue.map(item => {
           const vendor = item.status === 'ready' && item.editor.vendor;
-          const name = vendor || item.file.name;
+          const filename = item.file ? item.file.name : item.document.name;
+          const name = vendor || filename;
           return <li key={item.id} className="queue-row">
             <span className={`queue-icon${item.status === 'ready' && !item.warning ? ' complete' : ''}`} aria-hidden="true">
               {item.status === 'ready' && !item.warning ? <Check size={18}/> : item.status === 'scanning' ? <LoaderCircle size={18} className="spin"/> : <FileText size={18}/>}
             </span>
             <div className="queue-details">
               <strong>{name}</strong>
-              {vendor && <small>{item.file.name}</small>}
+              {vendor && <small>{filename}</small>}
               <small className={item.status === 'failed' ? 'danger' : undefined}>
                 {item.status === 'ready' ? item.warning ? 'Needs manual details' : 'Ready to verify' :
                   item.status === 'failed' ? item.error : item.status === 'scanning' ? 'Scanning…' : 'Waiting to scan'}

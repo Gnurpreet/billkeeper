@@ -73,8 +73,13 @@ export async function POST(request: NextRequest) {
       const latest = db.prepare('SELECT user_id,report_id FROM receipts WHERE id=?').get(id) as { user_id: number; report_id: string | null } | undefined;
       if (latest && (latest.user_id !== user.id || latest.report_id)) return error('This receipt is unavailable or belongs to a closed report.', 409);
       const params = [values.vendor, values.date, values.category, values.currency, values.amount_minor, values.rate_micros, values.inr_minor, values.summary, documentId];
-      if (latest) db.prepare('UPDATE receipts SET vendor=?,date=?,category=?,currency=?,amount_minor=?,rate_micros=?,inr_minor=?,summary=?,document_id=? WHERE id=? AND user_id=? AND report_id IS NULL').run(...params, id, user.id);
-      else db.prepare('INSERT INTO receipts(vendor,date,category,currency,amount_minor,rate_micros,inr_minor,summary,document_id,id,user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...params, id, user.id);
+      db.transaction(() => {
+        if (latest) db.prepare('UPDATE receipts SET vendor=?,date=?,category=?,currency=?,amount_minor=?,rate_micros=?,inr_minor=?,summary=?,document_id=? WHERE id=? AND user_id=? AND report_id IS NULL').run(...params, id, user.id);
+        else db.prepare('INSERT INTO receipts(vendor,date,category,currency,amount_minor,rate_micros,inr_minor,summary,document_id,id,user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(...params, id, user.id);
+        if (documentId) db.prepare('UPDATE email_documents SET handled=1 WHERE document_id=?').run(documentId);
+      })();
+    } else if (action === 'dismissEmailDocument') {
+      db.prepare('UPDATE email_documents SET handled=1 WHERE document_id IN (SELECT id FROM documents WHERE id=? AND user_id=?)').run(String(body.id), user.id);
     } else if (action === 'deleteReceipt') {
       const result = db.prepare('DELETE FROM receipts WHERE id=? AND user_id=? AND report_id IS NULL').run(String(body.id), user.id);
       if (!result.changes) return error('Draft receipt is unavailable.', 404);
