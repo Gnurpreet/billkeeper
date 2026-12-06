@@ -39,6 +39,23 @@ h1 { font-size:30px; }
 .upload-card > small { font-size:12px; margin-top:12px; }
 .manual-entry-action { margin-top:16px; }
 .manual-entry-action .button { width:100%; }
+.capture-compact { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.capture-compact > div { min-height:0; padding:0; border:0; background:transparent; overflow:visible; }
+.capture-compact > div > :not(.button), .capture-compact .capture-card .button > svg:last-child { display:none; }
+.capture-compact > div > .button { width:100%; margin:0; padding:8px; gap:6px; }
+.capture-compact .upload-card.dragging .button { border-color:var(--coral); background:#f8e7df; }
+.scan-queue { margin-top:16px; }
+.queue-heading { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; padding:12px; }
+.queue-heading h2 { font-size:19px; }
+.queue-heading p { font-size:13px; }
+.scan-queue ul { list-style:none; margin:0; padding:0; }
+.queue-row { display:flex; align-items:center; gap:6px; border-top:1px solid var(--line); padding:8px 6px 8px 12px; }
+.queue-icon { flex:none; display:grid; place-items:center; width:28px; height:28px; border-radius:6px; background:#f2eee7; color:var(--muted); }
+.queue-icon.complete { background:#e5efdf; color:#336138; }
+.queue-details { flex:1; min-width:0; font-size:14px; overflow-wrap:anywhere; }
+.queue-details small { display:block; font-size:12px; color:var(--muted); }
+.queue-details .danger { color:#943f2b; }
+.queue-action { min-height:44px; padding:6px 10px; }
 .capture-foot { align-items:flex-start; margin-top:20px; font-size:12px; }
 .setup-note { align-items:flex-start; flex-direction:column; gap:8px; margin-top:20px; }
 .draft-peek { margin-top:28px; padding-top:24px; flex-direction:column; align-items:stretch; gap:12px; }
